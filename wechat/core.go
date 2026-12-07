@@ -216,8 +216,15 @@ func (u *Unpacker) analyze(data []byte, wxapkgFilePath string) ([]*WxapkgFileIte
 			rawFileData: &data,
 			rawFilePath: &wxapkgFilePath,
 		}
-		_ = binary.Read(f, binary.BigEndian, &item.offset)
-		_ = binary.Read(f, binary.BigEndian, &item.size)
+		if err := binary.Read(f, binary.BigEndian, &item.offset); err != nil {
+			return nil, errors.Wrapf(err, "读取文件 %s 的偏移失败", nameBytes)
+		}
+		if err := binary.Read(f, binary.BigEndian, &item.size); err != nil {
+			return nil, errors.Wrapf(err, "读取文件 %s 的长度失败", nameBytes)
+		}
+		if uint64(item.offset)+uint64(item.size) > uint64(len(data)) {
+			return nil, errors.Errorf("文件 %s 的数据范围超出包大小（偏移 %d，长度 %d，包大小 %d 字节）", nameBytes, item.offset, item.size, len(data))
+		}
 
 		// check if a file path exists, use a.txt -> a-1.txt -> a-2.txt
 		var j = 1
@@ -243,10 +250,6 @@ func (u *Unpacker) analyze(data []byte, wxapkgFilePath string) ([]*WxapkgFileIte
 		if !strings.HasPrefix(item.savePath, u.item.UnpackSavePath) {
 			return nil, errors.Errorf("文件名 %s 会导致目录穿越", item.name)
 		}
-		if item.size > 10*1024*1024 {
-			return nil, errors.Errorf("文件名 %s 标记长度 %d 超出上限 10 MB", item.name, item.size)
-		}
-
 		result[i] = item
 	}
 
@@ -326,7 +329,7 @@ func (u *Unpacker) unpack(thread int, callback func(item *WxapkgItem)) bool {
 					return
 				}
 
-				data := (*d.rawFileData)[d.offset : d.offset+d.size]
+				data := (*d.rawFileData)[d.offset : uint64(d.offset)+uint64(d.size)]
 
 				var ext = filepath.Ext(d.name)
 				if ext == ".json" && u.options.EnableJsonBeautify {
