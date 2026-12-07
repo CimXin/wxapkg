@@ -10,13 +10,10 @@ on:
         description: Existing release tag
         required: true
         type: string
-      macos_runner:
-        description: macOS runner for the universal build
-        type: choice
-        default: macos-latest
-        options:
-          - macos-latest
-          - macos-15-intel
+      windows_only:
+        description: Build and publish only Windows x64
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -25,15 +22,12 @@ jobs:
   release:
     strategy:
       matrix:
-        include:
-          - os: windows-latest
-            artifact_name: wxapkg-gui-windows-x64
-            upload_name: wxapkg-gui-windows-x64.exe
-          - os: ${{ inputs.macos_runner || 'macos-latest' }}
-            artifact_name: wxapkg-gui-darwin
-            upload_name: wxapkg-gui-darwin.app.zip
+        os: ${{ fromJSON(inputs.windows_only && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
 
     runs-on: ${{ matrix.os }}
+    env:
+      ARTIFACT_NAME: ${{ matrix.os == 'windows-latest' && 'wxapkg-gui-windows-x64' || 'wxapkg-gui-darwin' }}
+      ARTIFACT_EXTENSION: ${{ matrix.os == 'windows-latest' && '.exe' || '.app.zip' }}
 
     steps:
       - name: Checkout
@@ -65,16 +59,16 @@ jobs:
       - name: Rename artifact (Windows)
         if: matrix.os == 'windows-latest'
         shell: bash
-        run: mv build/bin/wxapkg-gui.exe build/bin/${{ matrix.artifact_name }}.exe
+        run: mv build/bin/wxapkg-gui.exe build/bin/${{ env.ARTIFACT_NAME }}${{ env.ARTIFACT_EXTENSION }}
 
       - name: Build and zip macOS
-        if: runner.os == 'macOS'
+        if: matrix.os == 'macos-latest'
         env:
           MACOSX_DEPLOYMENT_TARGET: '10.13'
         shell: bash
         run: |
           wails build -platform darwin/universal
-          ditto -c -k --keepParent build/bin/wxapkg-gui.app build/bin/${{ matrix.upload_name }}
+          ditto -c -k --keepParent build/bin/wxapkg-gui.app build/bin/${{ env.ARTIFACT_NAME }}${{ env.ARTIFACT_EXTENSION }}
           rm -rf build/bin/wxapkg-gui.app
 
       - name: Download UPX
@@ -85,13 +79,13 @@ jobs:
 
       - name: Compress with UPX (Windows only)
         if: matrix.os == 'windows-latest'
-        run: .\upx-4.2.2-win64\upx.exe --best --lzma build\bin\${{ matrix.artifact_name }}.exe
+        run: .\upx-4.2.2-win64\upx.exe --best --lzma build\bin\${{ env.ARTIFACT_NAME }}${{ env.ARTIFACT_EXTENSION }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact_name }}
-          path: build/bin/${{ matrix.upload_name }}
+          name: ${{ env.ARTIFACT_NAME }}
+          path: build/bin/${{ env.ARTIFACT_NAME }}${{ env.ARTIFACT_EXTENSION }}
 
   publish:
     needs: release
