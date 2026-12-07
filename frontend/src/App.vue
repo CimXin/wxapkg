@@ -31,6 +31,8 @@ const unpackDialogVisible = ref(false)
 const settingsDialogVisible = ref(false)
 const search = ref<string>('')
 const wxapkgItems = ref<WxapkgItem[]>([]);
+const namesById = ref<Record<string, string>>({})
+let scanSequence = 0
 const toast = useAppToast()
 const version = ref<string>('v0.0.0')
 const github = ref<string>('https://github.com')
@@ -45,7 +47,8 @@ const filteredItems = computed(() => {
   const queryStr = search.value.toLowerCase().trim()
   return wxapkgItems.value.filter(item =>
     item.WxId.toLowerCase().includes(queryStr) ||
-    item.Location.toLowerCase().includes(queryStr)
+    item.Location.toLowerCase().includes(queryStr) ||
+    (namesById.value[item.WxId] || item.PageTitle || '').toLowerCase().includes(queryStr)
   )
 })
 
@@ -57,14 +60,27 @@ function openFolder(folder: string) {
   AppService.OpenPath(folder).catch(e => toast.error('打开目录失败', e))
 }
 
-function confirmScan(path: ScanPathItem) {
+function confirmScan(path: ScanPathItem, lookupNames: boolean) {
+  const sequence = ++scanSequence
   AppService.ScanWxapkgItem(path.path, path.scan)
     .then((v: WxapkgItem[]) => {
+      if (sequence !== scanSequence) return
       if (!v) v = []
+      namesById.value = {}
       wxapkgItems.value = v
       toast.info('扫描小程序完成', `共 ${v.length} 个结果`)
+      const ids = v.map(item => item.WxId).filter(id => /^wx[0-9a-f]{16}$/.test(id))
+      if (lookupNames && ids.length > 0) {
+        AppService.LookupMiniProgramNames(ids).then(names => {
+          if (sequence === scanSequence) namesById.value = names ?? {}
+        }).catch(() => {
+          if (sequence === scanSequence) toast.error('微信名称查询失败', '已保留本地扫描结果')
+        })
+      }
     })
-    .catch(e => toast.error('扫描小程序出错', e))
+    .catch(e => {
+      if (sequence === scanSequence) toast.error('扫描小程序出错', e)
+    })
 }
 
 function copyPath(path: string) {
@@ -151,6 +167,8 @@ function handleDialogHide() {
 }
 
 function clearAll() {
+  ++scanSequence
+  namesById.value = {}
   wxapkgItems.value = []
   toast.info('清空', '已清空所有小程序')
 }
@@ -223,7 +241,7 @@ onBeforeUnmount(() => {
           v-model="search"
           class="search-input"
           type="text"
-          placeholder="搜索小程序 ID 或路径"
+          placeholder="搜索小程序名称、ID 或路径"
         />
       </div>
       <div class="search-actions">
@@ -273,8 +291,13 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <Column header="小程序 ID" field="WxId" style="width: 170px">
+        <Column header="小程序" field="WxId" style="width: 170px">
           <template #body="{ data }">
+            <div
+              v-if="namesById[data.WxId] || data.PageTitle"
+              class="mini-program-name"
+              :title="namesById[data.WxId] || `包内页面标题：${data.PageTitle}`"
+            >{{ namesById[data.WxId] || data.PageTitle }}</div>
             <div class="mono" style="font-size:13px; white-space:nowrap">{{ data.WxId }}</div>
           </template>
         </Column>
@@ -495,6 +518,14 @@ onBeforeUnmount(() => {
   font-family: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
   font-size: 13px;
   cursor: default;
+}
+
+.mini-program-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  margin-bottom: 3px;
 }
 
 /* Footer */

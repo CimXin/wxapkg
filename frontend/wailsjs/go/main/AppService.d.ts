@@ -13,6 +13,8 @@ export function GetWxapkgItem(arg1:string):Promise<wechat.WxapkgItem>;
 
 export function Github():Promise<string>;
 
+export function LookupMiniProgramNames(arg1:Array<string>):Promise<Record<string, string>>;
+
 export function OpenDirectoryDialog(arg1:string,arg2:string):Promise<string>;
 
 export function OpenFileDialog(arg1:string,arg2:string,arg3:Array<main.FileFilter>):Promise<string>;

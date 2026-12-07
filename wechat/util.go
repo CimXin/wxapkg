@@ -4,6 +4,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/sha1"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -52,7 +53,12 @@ func ListFilesWithExtension(dir, extension string) ([]string, error) {
 	return paths, err
 }
 
-func decryptWxapkgFile(wxid string, dataByte []byte) ([]byte, error) {
+const (
+	wxapkgEncryptedPrefixSize = 6 + 1024
+	wxapkgPlainPrefixSize     = 1023
+)
+
+func decryptWxapkgPrefix(wxid string, data []byte) []byte {
 	var (
 		salt = "saltiest"
 		iv   = "the iv: 16 bytes"
@@ -62,20 +68,29 @@ func decryptWxapkgFile(wxid string, dataByte []byte) ([]byte, error) {
 	block, _ := aes.NewCipher(dk)
 	blockMode := cipher.NewCBCDecrypter(block, []byte(iv))
 	originData := make([]byte, 1024)
-	blockMode.CryptBlocks(originData, dataByte[6:1024+6])
+	blockMode.CryptBlocks(originData, data[6:wxapkgEncryptedPrefixSize])
+	return originData[:wxapkgPlainPrefixSize]
+}
 
-	afData := make([]byte, len(dataByte)-1024-6) // remove first 6 + 1024 byte
-	var xorKey = byte(0x66)
-	if len(wxid) >= 2 {
-		xorKey = wxid[len(wxid)-2]
+func wxapkgXORKey(wxid string) byte {
+	if len(wxid) < 2 {
+		return 0x66
 	}
-	for i, b := range dataByte[1024+6:] { // from 6 + 1024 byte
-		afData[i] = b ^ xorKey
+	return wxid[len(wxid)-2]
+}
+
+func decryptWxapkgFile(wxid string, data []byte) ([]byte, error) {
+	if len(data) < wxapkgEncryptedPrefixSize {
+		return nil, errors.New("加密包头不完整")
 	}
-
-	originData = append(originData[:1023], afData...)
-
-	return originData, nil
+	prefix := decryptWxapkgPrefix(wxid, data)
+	decoded := make([]byte, len(prefix)+len(data)-wxapkgEncryptedPrefixSize)
+	copy(decoded, prefix)
+	key := wxapkgXORKey(wxid)
+	for i, b := range data[wxapkgEncryptedPrefixSize:] {
+		decoded[len(prefix)+i] = b ^ key
+	}
+	return decoded, nil
 }
 
 func ScanWxapkgItem(path string, scan bool) ([]WxapkgItem, error) {
@@ -88,6 +103,7 @@ func ScanWxapkgItem(path string, scan bool) ([]WxapkgItem, error) {
 		return []WxapkgItem{{
 			UUID:           uuid(),
 			WxId:           "unknown",
+			PageTitle:      scanWxapkgTitle(path, stat.IsDir(), ""),
 			Location:       path,
 			Size:           getPathSize(path),
 			IsDir:          stat.IsDir(),
@@ -110,6 +126,7 @@ func ScanWxapkgItem(path string, scan bool) ([]WxapkgItem, error) {
 				item := WxapkgItem{
 					UUID:       uuid(),
 					WxId:       dirName,
+					PageTitle:  scanWxapkgTitle(localPath, true, dirName),
 					Location:   localPath,
 					EncryptKey: dirName,
 					Size:       getPathSize(localPath),

@@ -2,9 +2,7 @@ package wechat
 
 import (
 	"bytes"
-	"encoding/binary"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,6 +34,7 @@ type UnpackOptions struct {
 type WxapkgItem struct {
 	UUID            string
 	WxId            string
+	PageTitle       string
 	Location        string
 	EncryptKey      string
 	Size            int64
@@ -66,9 +65,7 @@ func (u *WxapkgItem) IncreaseProgress(currentFile string) {
 }
 
 type WxapkgFileItemStructure struct {
-	name     string
-	offset   uint32
-	size     uint32
+	wxapkgEntry
 	savePath string
 
 	rawFileData *[]byte
@@ -139,7 +136,7 @@ func (u *Unpacker) analyzeAll() error {
 			return err
 		}
 
-		if !u.isDecryptedWxapkgFile(fileData) {
+		if !isPlainWxapkg(fileData) {
 			if !u.options.EnableDecrypt {
 				return errors.Errorf("小程序文件 '%s' 为加密文件，请在解包配置中启用解密", wxapkgFile)
 			}
@@ -164,72 +161,28 @@ func (u *Unpacker) analyzeAll() error {
 	return nil
 }
 
-func (u *Unpacker) isDecryptedWxapkgFile(data []byte) bool {
-	if len(data) < 13 {
-		return false
-	}
-
-	return data[0] == 0xBE && data[13] == 0xED // the firstMark and lastMark
-}
-
 func (u *Unpacker) analyze(data []byte, wxapkgFilePath string) ([]*WxapkgFileItemStructure, error) {
-	var f = bytes.NewReader(data)
-
-	// Read header
-	var (
-		firstMark       uint8
-		info1           uint32
-		indexInfoLength uint32
-		bodyInfoLength  uint32
-		lastMark        uint8
-	)
-	_ = binary.Read(f, binary.BigEndian, &firstMark)
-	_ = binary.Read(f, binary.BigEndian, &info1)
-	_ = binary.Read(f, binary.BigEndian, &indexInfoLength)
-	_ = binary.Read(f, binary.BigEndian, &bodyInfoLength)
-	_ = binary.Read(f, binary.BigEndian, &lastMark)
-
-	if firstMark != 0xBE || lastMark != 0xED {
-		return nil, errors.New("wxapkg 文件结构不合法")
+	f := bytes.NewReader(data)
+	fileCount, err := readWxapkgFileCount(f)
+	if err != nil {
+		return nil, err
 	}
 
-	var fileCount uint32
-	_ = binary.Read(f, binary.BigEndian, &fileCount)
-	if fileCount > 102400 {
-		return nil, errors.Errorf("文件总数量 %d 超出上限 102400", fileCount)
-	}
-
-	// Read index
-	var result = make([]*WxapkgFileItemStructure, fileCount)
-	for i := uint32(0); i < fileCount; i++ {
-		var nameLen = uint32(0)
-		_ = binary.Read(f, binary.BigEndian, &nameLen)
-
-		if nameLen > 1024 {
-			return nil, errors.Errorf("文件名长度 %d 超出上限 1024 字节", nameLen)
+	result := make([]*WxapkgFileItemStructure, fileCount)
+	for i := range result {
+		entry, err := readWxapkgEntry(f, int64(len(data)))
+		if err != nil {
+			return nil, err
 		}
-
-		var nameBytes = make([]byte, nameLen)
-		_, _ = io.ReadAtLeast(f, nameBytes, int(nameLen))
-
-		var item = &WxapkgFileItemStructure{
+		item := &WxapkgFileItemStructure{
+			wxapkgEntry: entry,
 			rawFileData: &data,
 			rawFilePath: &wxapkgFilePath,
-		}
-		if err := binary.Read(f, binary.BigEndian, &item.offset); err != nil {
-			return nil, errors.Wrapf(err, "读取文件 %s 的偏移失败", nameBytes)
-		}
-		if err := binary.Read(f, binary.BigEndian, &item.size); err != nil {
-			return nil, errors.Wrapf(err, "读取文件 %s 的长度失败", nameBytes)
-		}
-		if uint64(item.offset)+uint64(item.size) > uint64(len(data)) {
-			return nil, errors.Errorf("文件 %s 的数据范围超出包大小（偏移 %d，长度 %d，包大小 %d 字节）", nameBytes, item.offset, item.size, len(data))
 		}
 
 		// check if a file path exists, use a.txt -> a-1.txt -> a-2.txt
 		var j = 1
-		var name = string(nameBytes)
-		item.name = name
+		name := entry.name
 		for u.fileNameMap[item.name] {
 			dot := strings.LastIndex(name, ".")
 			if dot == -1 { // no extension
@@ -242,7 +195,6 @@ func (u *Unpacker) analyze(data []byte, wxapkgFilePath string) ([]*WxapkgFileIte
 		u.fileNameMap[item.name] = true
 
 		// combine paths and check
-		var err error
 		item.savePath, err = filepath.Abs(filepath.Join(u.item.UnpackSavePath, item.name))
 		if err != nil {
 			return nil, errors.Errorf("文件名拼接出错，%v", err)

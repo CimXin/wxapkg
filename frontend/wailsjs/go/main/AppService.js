@@ -22,6 +22,10 @@ export function Github() {
   return window['go']['main']['AppService']['Github']();
 }
 
+export function LookupMiniProgramNames(arg1) {
+  return window['go']['main']['AppService']['LookupMiniProgramNames'](arg1);
+}
+
 export function OpenDirectoryDialog(arg1, arg2) {
   return window['go']['main']['AppService']['OpenDirectoryDialog'](arg1, arg2);
 }

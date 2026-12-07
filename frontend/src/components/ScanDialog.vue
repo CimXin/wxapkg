@@ -11,7 +11,7 @@ interface FileFilter {
 }
 
 const emit = defineEmits<{
-  confirm: [path: ScanPathItem];
+  confirm: [path: ScanPathItem, lookupNames: boolean];
 }>();
 
 const visible = defineModel<boolean>('visible', { default: false });
@@ -20,6 +20,12 @@ const defaultPaths = ref<ScanPathItem[]>([]);
 const activeTab = ref<'auto' | 'manual'>('auto');
 const scanResult = ref<PathScanResult | null>(null);
 const logsExpanded = ref(false);
+const lookupNames = ref(false);
+
+function confirmPath(path: ScanPathItem) {
+  emit('confirm', path, lookupNames.value);
+  visible.value = false;
+}
 
 function selectWxapkgFile() {
   AppService.OpenFileDialog("选择微信小程序文件(.wxapkg)", "", [
@@ -27,9 +33,7 @@ function selectWxapkgFile() {
     { DisplayName: "所有文件", Pattern: "*.*" }
   ] as FileFilter[]).then(path => {
     if (path) {
-      const item = new ScanPathItem(path, false);
-      emit('confirm', item);
-      visible.value = false;
+      confirmPath(new ScanPathItem(path, false));
     }
   });
 }
@@ -37,9 +41,7 @@ function selectWxapkgFile() {
 function selectAppDir() {
   AppService.OpenDirectoryDialog("选择小程序目录", "").then(path => {
     if (path) {
-      const item = new ScanPathItem(path, false);
-      emit('confirm', item);
-      visible.value = false;
+      confirmPath(new ScanPathItem(path, false));
     }
   });
 }
@@ -47,16 +49,9 @@ function selectAppDir() {
 function selectInstallDir() {
   AppService.OpenDirectoryDialog("选择微信小程序安装目录", "").then(path => {
     if (path) {
-      const item = new ScanPathItem(path, true);
-      emit('confirm', item);
-      visible.value = false;
+      confirmPath(new ScanPathItem(path, true));
     }
   });
-}
-
-function selectDefaultPath(path: ScanPathItem) {
-  emit('confirm', path);
-  visible.value = false;
 }
 
 function loadDefaultPaths() {
@@ -109,6 +104,11 @@ watch(visible, (newValue) => {
       </button>
     </div>
 
+    <label class="name-lookup-option">
+      <input v-model="lookupNames" type="checkbox" />
+      向微信查询小程序名称（仅发送小程序 ID）
+    </label>
+
     <!-- Auto Tab -->
     <div v-if="activeTab === 'auto'" class="tab-content">
       <div v-if="loading" class="state-center">
@@ -140,7 +140,7 @@ watch(visible, (newValue) => {
           v-for="path in defaultPaths"
           :key="path.path"
           class="path-card"
-          @click="selectDefaultPath(path)"
+          @click="confirmPath(path)"
         >
           <div class="path-card-icon">
             <i class="pi pi-folder"></i>
@@ -201,6 +201,14 @@ watch(visible, (newValue) => {
 </template>
 
 <style scoped>
+.name-lookup-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: 13px;
+}
+
 .tab-content {
   min-height: 260px;
 }

@@ -78,6 +78,10 @@ func (a *AppService) ScanWxapkgItem(path string, scan bool) ([]wechat.WxapkgItem
 	return wechat.ScanWxapkgItem(path, scan)
 }
 
+func (a *AppService) LookupMiniProgramNames(ids []string) map[string]string {
+	return wechat.LookupMiniProgramNames(a.ctx, ids)
+}
+
 func (a *AppService) generateWxapkgItemDemo() ([]wechat.WxapkgItem, error) {
 	generateWxId := func() string {
 		hexChars := "0123456789abcdef"
