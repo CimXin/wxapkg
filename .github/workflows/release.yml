@@ -10,6 +10,13 @@ on:
         description: Existing release tag
         required: true
         type: string
+      macos_runner:
+        description: macOS runner for the universal build
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-15-intel
 
 permissions:
   contents: write
@@ -22,7 +29,7 @@ jobs:
           - os: windows-latest
             artifact_name: wxapkg-gui-windows-x64
             upload_name: wxapkg-gui-windows-x64.exe
-          - os: macos-latest
+          - os: ${{ inputs.macos_runner || 'macos-latest' }}
             artifact_name: wxapkg-gui-darwin
             upload_name: wxapkg-gui-darwin.app.zip
 
@@ -61,7 +68,7 @@ jobs:
         run: mv build/bin/wxapkg-gui.exe build/bin/${{ matrix.artifact_name }}.exe
 
       - name: Build and zip macOS
-        if: matrix.os == 'macos-latest'
+        if: runner.os == 'macOS'
         env:
           MACOSX_DEPLOYMENT_TARGET: '10.13'
         shell: bash
